@@ -145,6 +145,22 @@ fitted HSMM emissions. The calibrated joint macro simulator uses the fitted
 bivariate emission likelihood instead. Neither form is multiplied as
 independent adjacent membership to estimate historical transitions.
 
+These quadrants describe whether growth and inflation are **above or below
+their own history**, not whether they are rising or falling against
+expectations as in Bridgewater's All Weather framing. An experimental
+AQR-style alternative is available as extra signal columns:
+`load_market_data(..., regime_signals="aqr")` adds `growth_aqr` (average of
+z-scored CFNAI and an industrial-production surprise) and `inflation_aqr`
+(average of z-scored detrended CPI YoY and a CPI surprise). Surprises are
+realized four-quarter growth minus the Philadelphia Fed SPF median forecast
+made four quarters earlier; every z-score and trend uses only earlier data.
+SPF CPI forecasts start in 1981, so the composite history is shorter. The
+`growth` and `inflation` YoY columns that feed the macro VAR are unchanged,
+and calibration still uses them. `scripts/compare_regime_definitions.py`
+compares both definitions on regime durations and next-month return
+separation. Set `SPF_INDPROD_SOURCE` / `SPF_CPI_SOURCE` to local workbook or
+CSV paths to avoid downloading the SPF files.
+
 ### 3. Explicit-Duration Hidden Semi-Markov Model
 
 The default quadrant model is a Gaussian-emission hidden semi-Markov model
