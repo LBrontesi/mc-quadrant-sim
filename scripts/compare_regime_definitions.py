@@ -56,22 +56,31 @@ def separation(returns: pd.Series, labels: pd.Series) -> dict[str, float | int |
 
 
 def summarize(labels: pd.Series, returns: pd.DataFrame, macro_lag: int) -> dict[str, object]:
-    """Regime shares, durations and return separation for one label series."""
+    """Regime shares, durations and return separation for one label series.
+
+    ``same_month`` matches each month's regime with that month's return, as in
+    the descriptive AQR and Merrill Lynch studies (with revised data this uses
+    information published later). ``next_month`` applies the release lag, so
+    it is the tradable version.
+    """
 
     durations = regime_durations(labels)
-    lagged = labels.shift(macro_lag).reindex(returns.index)
-    by_state = (
-        returns.join(lagged.rename("state")).dropna(subset=["state"]).groupby("state").mean() * 1200.0
-    )
-    return {
+    result: dict[str, object] = {
         "months": int(labels.notna().sum()),
         "share": labels.value_counts(normalize=True).round(3).to_dict(),
         "mean_duration_months": float(durations.mean()) if len(durations) else None,
         "median_duration_months": float(durations.median()) if len(durations) else None,
         "switches": int(max(len(durations) - 1, 0)),
-        "annualized_mean_return_pct_by_state": by_state.round(2).to_dict(),
-        "separation": {asset: separation(returns[asset], lagged) for asset in returns.columns},
     }
+    for name, lag in (("same_month", 0), ("next_month", macro_lag)):
+        lagged = labels.shift(lag).reindex(returns.index)
+        by_state = returns.join(lagged.rename("state")).dropna(subset=["state"]).groupby("state").mean() * 1200.0
+        result[name] = {
+            "lag": lag,
+            "annualized_mean_return_pct_by_state": by_state.round(2).to_dict(),
+            "separation": {asset: separation(returns[asset], lagged) for asset in returns.columns},
+        }
+    return result
 
 
 def main() -> None:  # Run the comparison and write JSON plus a console table.
@@ -91,19 +100,24 @@ def main() -> None:  # Run the comparison and write JSON plus a console table.
     )
     returns = returns.loc[:, available]
     macro_lag = 0 if macro.attrs.get("availability_aligned") else args.macro_lag
-    common = macro.dropna(subset=[c for cols in DEFINITIONS.values() for c in cols]).index
+    labels: dict[str, dict[str, pd.Series]] = {"raw": {}, "persistent": {}}
+    for name, (growth_col, inflation_col) in DEFINITIONS.items():
+        # Each definition uses all of its own history for its causal thresholds.
+        frame = macro.loc[:, [growth_col, inflation_col]].dropna()
+        kwargs = {"growth_col": growth_col, "inflation_col": inflation_col, "threshold_window": args.threshold_window}
+        labels["raw"][name] = classify_quadrants(frame, **kwargs).dropna()
+        labels["persistent"][name] = classify_persistent_quadrants(frame, **kwargs).dropna()
+    common = labels["raw"]["level"].index.intersection(labels["raw"]["aqr"].index)
+    common = common.intersection(labels["persistent"]["level"].index).intersection(labels["persistent"]["aqr"].index)
+    returns = returns.loc[(returns.index >= common.min()) & (returns.index <= common.max() + pd.offsets.MonthEnd(macro_lag))]
 
     results: dict[str, object] = {
         "settings": {**{k: str(v) for k, v in vars(args).items()}, "effective_macro_lag": macro_lag},
         "common_sample": [str(common.min().date()), str(common.max().date())] if len(common) else None,
+        "return_coverage": {asset: [str(s.first_valid_index().date()), int(s.notna().sum())] for asset, s in returns.items() if s.notna().any()},
     }
-    labels: dict[str, dict[str, pd.Series]] = {"raw": {}, "persistent": {}}
-    for name, (growth_col, inflation_col) in DEFINITIONS.items():
-        frame = macro.loc[common, [growth_col, inflation_col]]
-        kwargs = {"growth_col": growth_col, "inflation_col": inflation_col, "threshold_window": args.threshold_window}
-        labels["raw"][name] = classify_quadrants(frame, **kwargs)
-        labels["persistent"][name] = classify_persistent_quadrants(frame, **kwargs)
     for kind, by_name in labels.items():
+        by_name = {name: series.reindex(common) for name, series in by_name.items()}
         results[kind] = {name: summarize(series, returns, macro_lag) for name, series in by_name.items()}
         both = pd.concat(by_name, axis=1).dropna()
         results[kind]["agreement"] = float((both["level"] == both["aqr"]).mean()) if len(both) else None
@@ -116,17 +130,20 @@ def main() -> None:  # Run the comparison and write JSON plus a console table.
         rows = []
         for name in DEFINITIONS:
             summary = results[kind][name]
-            for asset, stats in summary["separation"].items():
-                rows.append(
-                    {
-                        "definition": name,
-                        "asset": asset,
-                        "mean_duration": summary["mean_duration_months"],
-                        "switches": summary["switches"],
-                        "eta_sq": stats["eta_squared"],
-                        "kw_p": stats["kruskal_p"],
-                    }
-                )
+            for timing in ("same_month", "next_month"):
+                for asset, stats in summary[timing]["separation"].items():
+                    rows.append(
+                        {
+                            "definition": name,
+                            "timing": timing,
+                            "asset": asset,
+                            "mean_duration": summary["mean_duration_months"],
+                            "switches": summary["switches"],
+                            "n": stats["n"],
+                            "eta_sq": stats["eta_squared"],
+                            "kw_p": stats["kruskal_p"],
+                        }
+                    )
         print(pd.DataFrame(rows).to_string(index=False, float_format=lambda v: f"{v:.4f}"))
     print(f"\nWrote {args.output}")
 
