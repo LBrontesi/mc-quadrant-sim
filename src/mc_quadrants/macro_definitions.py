@@ -36,7 +36,7 @@ SPF_BASE_URL = (
 # percent changes of the quarterly-average index; CPI columns are already
 # annualized quarter-on-quarter headline CPI inflation rates.
 SPF_FILES: Mapping[str, tuple[str, str]] = {
-    "indprod": ("median_indprod_growth.xlsx", "dindprod"),
+    "indprod": ("Median_INDPROD_Growth.xlsx", "dindprod"),
     "cpi": ("median_cpi_level.xlsx", "cpi"),
 }
 SPF_FORECAST_HORIZONS = (3, 4, 5, 6)
