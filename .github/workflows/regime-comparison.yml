@@ -1,0 +1,69 @@
+# Temporary, read-only: runs scripts/compare_regime_definitions.py on real data
+# and reports the results as job annotations. Remove before merging.
+name: Regime definition comparison
+
+on:
+  push:
+    branches: ["claude/project-thread-e8zjjd"]
+    paths:
+      - ".github/workflows/regime-comparison.yml"
+      - "scripts/compare_regime_definitions.py"
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen --extra data --extra research
+      - name: Find SPF median forecast workbooks
+        run: |
+          ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+          for var in indprod cpi; do
+            curl -fsSL -A "$ua" "https://www.philadelphiafed.org/surveys-and-data/$var" -o "/tmp/spf_$var.html" || true
+            grep -oiE 'href="[^"]+\.xlsx[^"]*"' "/tmp/spf_$var.html" | sed -E 's/^href="//; s/"$//' | sort -u > "/tmp/spf_links_$var.txt" || true
+            echo "::notice title=spf_links_$var::$(tr '\n' ' ' < /tmp/spf_links_$var.txt)"
+          done
+          ip=$(grep -iE 'median.*growth' /tmp/spf_links_indprod.txt | head -1)
+          cpi=$(grep -iE 'median.*level' /tmp/spf_links_cpi.txt | head -1)
+          for name in ip cpi; do
+            link="${!name}"
+            if [ -n "$link" ]; then
+              case "$link" in http*) ;; *) link="https://www.philadelphiafed.org$link";; esac
+              curl -fsSL -A "$ua" "$link" -o "/tmp/spf_$name.xlsx" && echo "found $name: $link"
+            fi
+          done
+          if [ -s /tmp/spf_ip.xlsx ]; then echo "SPF_INDPROD_SOURCE=/tmp/spf_ip.xlsx" >> "$GITHUB_ENV"; fi
+          if [ -s /tmp/spf_cpi.xlsx ]; then echo "SPF_CPI_SOURCE=/tmp/spf_cpi.xlsx" >> "$GITHUB_ENV"; fi
+      - name: Run comparison
+        run: |
+          set -o pipefail
+          uv run python scripts/compare_regime_definitions.py \
+            --tickers "^GSPC,VUSTX,VWEHX,VGPMX,GC=F" \
+            --start 1965-01-01 \
+            --output /tmp/comparison.json \
+            2>&1 | tee /tmp/run.log
+      - name: Report results as annotations
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib
+          def notice(title, text):
+              text = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::notice title={title}::{text[:60000]}")
+          log = pathlib.Path("/tmp/run.log")
+          if log.exists():
+              notice("run_log_tail", "\n".join(log.read_text().splitlines()[-80:]))
+          result = pathlib.Path("/tmp/comparison.json")
+          if result.exists():
+              data = json.loads(result.read_text())
+              for key, value in data.items():
+                  notice(f"json_{key}", json.dumps(value, separators=(",", ":")))
+          EOF
