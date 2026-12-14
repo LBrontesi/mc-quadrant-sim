@@ -19,8 +19,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen --extra dev
+      - name: Build native simulation engine
+        run: sh scripts/build_native.sh
       - run: uv run ruff check .
-      - run: uv run pytest -q
+      - name: Run tests (native engine required)
+        run: uv run pytest -q
+        env:
+          MC_REQUIRE_NATIVE: "1"
       - run: uv run python -m compileall -q src tests web_app.py
 
   browser-smoke:
@@ -32,13 +37,19 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen --extra dev
+      - name: Build native simulation engine
+        run: sh scripts/build_native.sh
       - run: uv run --with "playwright<2" playwright install --with-deps chromium
       - name: Start web server
         run: |
           uv run python web_app.py > /tmp/mc-quadrant-web.log 2>&1 &
           echo "$!" > /tmp/mc-quadrant-web.pid
           for attempt in {1..30}; do
-            curl -fsS http://127.0.0.1:7860/api/health && exit 0
+            if curl -fsS http://127.0.0.1:7860/api/health > /tmp/mc-quadrant-health.json; then
+              cat /tmp/mc-quadrant-health.json
+              python3 -c 'import json; assert json.load(open("/tmp/mc-quadrant-health.json"))["native"] is True, "native engine not loaded"'
+              exit 0
+            fi
             sleep 1
           done
           cat /tmp/mc-quadrant-web.log
@@ -64,7 +75,11 @@ jobs:
       - name: Check container health
         run: |
           for attempt in {1..30}; do
-            curl -fsS http://127.0.0.1:7860/api/health && exit 0
+            if curl -fsS http://127.0.0.1:7860/api/health > /tmp/mc-quadrant-health.json; then
+              cat /tmp/mc-quadrant-health.json
+              python3 -c 'import json; assert json.load(open("/tmp/mc-quadrant-health.json"))["native"] is True, "native engine not loaded in container"'
+              exit 0
+            fi
             sleep 1
           done
           docker logs mc-quadrant-sim-ci
