@@ -809,7 +809,9 @@ terminal outcome, tax aggregate, regime count, and maximum drawdown, but keeps
 complete monthly histories for only a deterministic 25,000-path reporting
 sample. Detailed mode remains available when every path history is required. If the shared
 library is missing or its ABI version does not match, execution automatically
-falls back to the Python reference implementation. Set
+falls back to the Python reference implementation and logs a warning; the
+fallback is slower and its random streams differ from the native engine.
+`/api/health` reports whether the native engine is loaded. Set
 `MC_DISABLE_NATIVE_SIM=1` to force that reference path for verification.
 
 The standalone simulation routes also use C++: Markov/semi-Markov and joint
@@ -825,7 +827,8 @@ analytics remain Python; reference simulation implementations are retained
 for fallback and regression checks. Unsupported custom tax-policy extensions
 continue to use their registered implementation.
 
-Rebuild the library after pulling these changes (ABI **10**). Formerly
+Rebuild the library after pulling these changes (current ABI: **11**, see
+`NATIVE_ABI_VERSION` in `native.py`). Formerly
 NumPy-generated standalone regime/macro paths now use the native per-path
 random stream: identical seeds are reproducible across native worker counts,
 but do not reproduce the old NumPy draws. The Ziggurat update also changes
@@ -851,7 +854,7 @@ Immutable tables are initialized once, and the rare rejection/tail branch is
 kept outside the inlined hot path. Qu's gamma proposals use these same fast
 normal draws. Path-local seeds remain reproducible across worker counts;
 rebuild with `./scripts/build_native.sh` to activate the new implementation.
-The ABI remains 10. Full-draw benchmarks and reproduction instructions are in
+Full-draw benchmarks and reproduction instructions are in
 [`benchmarks/nts-rng/README.md`](benchmarks/nts-rng/README.md).
 
 Automatic unlevered holdings-based runs above 25,000 paths without active decumulation use the
@@ -1071,13 +1074,17 @@ uv run pytest -q
 uv run python -m compileall -q src tests web_app.py
 ```
 
-GitHub Actions runs these checks on Python 3.10, 3.11, and 3.12 for pull
-requests and pushes to the production branch, `main`.
+GitHub Actions builds the native engine and runs these checks on Python 3.10,
+3.11, and 3.12 for pull requests and pushes to the production branch, `main`.
+CI sets `MC_REQUIRE_NATIVE=1`, which makes pytest stop with an error instead of
+skipping the native-engine tests when the compiled library cannot be loaded.
+Set it locally after `./scripts/build_native.sh` to run the same checks.
 It also runs a Chromium/Playwright smoke test against the real Python web
 server using uploaded CSV fixtures. That test completes a simulation, verifies
 the results UI, checks for browser console errors, and asserts that the 390 px
 mobile layout has no page-level horizontal overflow. A separate container job
-builds the Docker image, starts it, and checks `/api/health`.
+builds the Docker image, starts it, and checks that `/api/health` reports the
+native engine as loaded.
 
 ## Run With Docker
 

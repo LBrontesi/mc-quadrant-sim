@@ -13,6 +13,24 @@ from mc_quadrants.types import SimulationResult
 ASSET_TICKERS = ["SPY", "IEF", "GLD", "DBC", "EFA", "VNQ", "TIP", "SHY"]
 
 
+# Generic and specialized/fused native kernels evaluate the same arithmetic in
+# different instruction sequences, so compilers may round the last bit
+# differently (GCC on x86-64 does; Apple clang on arm64 happens not to).
+# Discrete outputs must match exactly; floating outputs within 1e-12 relative.
+CROSS_PATH_RTOL = 1e-12
+CROSS_PATH_ATOL = 1e-12
+
+
+def assert_paths_match(actual, desired, err_msg=""):
+    actual, desired = np.asarray(actual), np.asarray(desired)
+    if actual.dtype.kind not in "fc" or desired.dtype.kind not in "fc":
+        np.testing.assert_array_equal(actual, desired, err_msg=err_msg)
+    else:
+        np.testing.assert_allclose(
+            actual, desired, rtol=CROSS_PATH_RTOL, atol=CROSS_PATH_ATOL, err_msg=err_msg,
+        )
+
+
 @pytest.mark.parametrize("seed", [-1, 2**32, 1.5, True, "17"])
 def test_parameter_seed_rejects_invalid_values(seed):
     with pytest.raises(ValueError, match="parameter_seed"):
@@ -710,11 +728,11 @@ def test_specialized_cpp_joint_macro_adcc_ensemble_matches_generic(
     generic, _, _ = api.run_scenario_payload({**payload, "workers": 1})
     assert specialized.wealth.attrs["compact_reporting"] is True
     assert specialized.result.macro_paths.shape == (24, 25_000, macro_dimensions)
-    assert np.array_equal(specialized.result.regimes, generic.result.regimes)
-    assert np.array_equal(specialized.result.macro_paths, generic.result.macro_paths)
-    assert np.array_equal(specialized.wealth.to_numpy(), generic.wealth.to_numpy())
+    assert_paths_match(specialized.result.regimes, generic.result.regimes)
+    assert_paths_match(specialized.result.macro_paths, generic.result.macro_paths)
+    assert_paths_match(specialized.wealth.to_numpy(), generic.wealth.to_numpy())
     for field in ("terminal_values", "terminal_deflators", "native_risk_statistics", "native_max_drawdowns"):
-        assert np.array_equal(specialized.wealth.attrs[field], generic.wealth.attrs[field])
+        assert_paths_match(specialized.wealth.attrs[field], generic.wealth.attrs[field], err_msg=field)
 
 
 def test_simulate_reports_inflation_linked_financing():

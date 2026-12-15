@@ -19,6 +19,24 @@ from mc_quadrants.types import SimulationResult
 pytestmark = pytest.mark.skipif(not native_available(), reason="native simulator is not compiled")
 
 
+# Generic and specialized/fused native kernels evaluate the same arithmetic in
+# different instruction sequences, so compilers may round the last bit
+# differently (GCC on x86-64 does; Apple clang on arm64 happens not to).
+# Discrete outputs must match exactly; floating outputs within 1e-12 relative.
+CROSS_PATH_RTOL = 1e-12
+CROSS_PATH_ATOL = 1e-12
+
+
+def assert_paths_match(actual, desired, err_msg=""):
+    actual, desired = np.asarray(actual), np.asarray(desired)
+    if actual.dtype.kind not in "fc" or desired.dtype.kind not in "fc":
+        np.testing.assert_array_equal(actual, desired, err_msg=err_msg)
+    else:
+        np.testing.assert_allclose(
+            actual, desired, rtol=CROSS_PATH_RTOL, atol=CROSS_PATH_ATOL, err_msg=err_msg,
+        )
+
+
 def _inputs(periods: int = 8, paths: int = 20_000):
     regimes = np.zeros((periods, paths), dtype=np.uint8)
     means = np.array([[0.01, -0.005]])
@@ -365,10 +383,10 @@ def test_fused_parametric_kernel_matches_separate_generation_and_ledger(regime, 
         "wrapper_terminal_values",
         "wrapper_annualized_returns",
     ):
-        assert np.array_equal(fused[name], separate[name])
+        assert_paths_match(fused[name], separate[name], err_msg=name)
     assert np.allclose(fused["year_stats"], separate["year_stats"], rtol=1e-14, atol=1e-10)
     for name in fused["tax_stats"]:
-        assert np.array_equal(fused["tax_stats"][name], separate["tax_stats"][name])
+        assert_paths_match(fused["tax_stats"][name], separate["tax_stats"][name], err_msg=name)
 
 
 def _compact_ledger(periods: int, assets: int = 2):
@@ -622,7 +640,7 @@ def test_compact_native_four_asset_fast_path_matches_detailed_kernel(dynamic_cor
             if name in detailed
             else detailed["gross_wealth" if name.startswith("gross") else "wealth"][-1]
         )
-        assert np.array_equal(compact[name], expected)
+        assert_paths_match(compact[name], expected, err_msg=name)
 
 
 @pytest.mark.parametrize("dynamic_correlation", [False, True])
@@ -687,7 +705,7 @@ def test_four_asset_return_generation_matches_generic_with_switching_regimes(
     assert np.any(optimized["regimes"][1:] != optimized["regimes"][:-1])
     for field, values in optimized.items():
         if isinstance(values, np.ndarray):
-            np.testing.assert_array_equal(values, generic[field], err_msg=field)
+            assert_paths_match(values, generic[field], err_msg=field)
             if field == "year_stats":
                 # Annual tax totals are reduced in worker completion order;
                 # only this aggregate permits ordinary summation roundoff.
@@ -954,7 +972,7 @@ def test_compact_native_streams_joint_macro_paths_reproducibly(monkeypatch, macr
     monkeypatch.setenv("MC_NATIVE_FORCE_GENERIC", "1")
     generic = simulate_parametric_italian_portfolios_compact_native(**kwargs, workers=1)
     for field in ("regimes", "macro_paths", "wealth", "terminal_deflators", "risk_statistics"):
-        assert np.array_equal(generic[field], single[field])
+        assert_paths_match(generic[field], single[field], err_msg=field)
 
 
 @pytest.mark.parametrize("policy", ["fixed", "guyton_klinger"])

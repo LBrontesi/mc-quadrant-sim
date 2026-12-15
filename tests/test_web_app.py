@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 import web_app
+from mc_quadrants.native import NATIVE_ABI_VERSION, native_available
 from web_app import WEB_DIR, WebHandler
 
 
@@ -164,6 +165,8 @@ def test_web_backend_serves_health_and_load_endpoints():
             assert response.headers["X-Frame-Options"] == "DENY"
             assert response.headers["Cache-Control"] == "no-store"
         assert health["ok"] is True
+        assert health["native"] is native_available()
+        assert health["native_abi"] == NATIVE_ABI_VERSION
 
         with urlopen(f"{base_url}/app.js") as response:
             assert response.headers["Cache-Control"] == "no-cache"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -9,6 +10,7 @@ import numpy as np
 
 from mc_quadrants.decumulation import DecumulationPlan
 
+LOGGER = logging.getLogger(__name__)
 NATIVE_ABI_VERSION = 11
 NATIVE_RISK_STAT_NAMES = (
     "return_sum", "return_squares", "return_count", "log_return_sum",
@@ -142,7 +144,13 @@ def _load_library() -> ctypes.CDLL | None:  # Load and configure the optional co
             version = library.mc_native_version
             version.restype = ctypes.c_int
             version.argtypes = []
-            if int(version()) != NATIVE_ABI_VERSION:
+            found_version = int(version())
+            if found_version != NATIVE_ABI_VERSION:
+                LOGGER.warning(
+                    "Ignoring native library %s: ABI version %s, expected %s. "
+                    "Rebuild it with ./scripts/build_native.sh.",
+                    candidate, found_version, NATIVE_ABI_VERSION,
+                )
                 continue
             function = library.mc_simulate_parametric
             function.restype = ctypes.c_int
@@ -223,8 +231,14 @@ def _load_library() -> ctypes.CDLL | None:  # Load and configure the optional co
             ]
             _LIBRARY = library
             return library
-        except (AttributeError, OSError):
+        except (AttributeError, OSError) as exc:
+            LOGGER.warning("Could not load native library %s: %s", candidate, exc)
             continue
+    LOGGER.warning(
+        "Native simulation library unavailable; using the slower Python reference "
+        "implementation, whose random streams differ from the native engine. "
+        "Build it with ./scripts/build_native.sh."
+    )
     _LIBRARY = False
     return None
 

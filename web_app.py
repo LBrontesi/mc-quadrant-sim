@@ -26,6 +26,7 @@ from mc_quadrants.api import (  # noqa: E402
     load_data_source,
 )
 from mc_quadrants.jobs import JobsBusy, JobStore  # noqa: E402
+from mc_quadrants.native import NATIVE_ABI_VERSION, native_available  # noqa: E402
 
 WEB_DIR = str((PROJECT_DIR / "web").resolve())
 PORT = int(os.getenv("PORT", "7860"))
@@ -113,7 +114,15 @@ class WebHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # Route health checks to JSON and other GETs to static assets.
         path = urlparse(self.path).path
         if path == "/api/health":
-            self._send_json(200, {"ok": True, "app": "mc-quadrant-sim web UI"})
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "app": "mc-quadrant-sim web UI",
+                    "native": native_available(),
+                    "native_abi": NATIVE_ABI_VERSION,
+                },
+            )
             return
         if path.startswith("/api/jobs/"):
             parts = path.strip("/").split("/")
