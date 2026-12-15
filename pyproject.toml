@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 data = [
+  "openpyxl>=3.1",
   "pandas-datareader>=0.10",
   "yfinance>=0.2",
 ]

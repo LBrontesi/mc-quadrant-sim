@@ -548,11 +548,14 @@ def _load_market_data_cached(
     threshold_window: int | None = None,
     macro_lag_periods: int = 1,
     macro_vintage: str = "latest",
+    regime_signals: str = "level",
 ) -> tuple[pd.DataFrame, pd.DataFrame, tuple[str, ...], dict[str, dict[str, object]]]:  # Cache the complete market-data loading and backfill workflow.
     start_date = pd.Timestamp(start)
     end_date = pd.Timestamp(end)
     if end_date <= start_date:
         raise ValueError("History end must be after history start.")
+    if regime_signals not in REGIME_SIGNAL_OPTIONS:
+        raise ValueError(f"regime_signals must be one of {sorted(REGIME_SIGNAL_OPTIONS)}.")
 
     fetch_tickers = list(tickers)
     for asset in synthetic_assets:
@@ -617,6 +620,7 @@ def _load_market_data_cached(
             "bond_yield_10y": "DGS10",
             "bond_yield_20y": "DGS20",
             "real_bond_yield": "DFII10",
+            **({"cfnai": "CFNAI"} if regime_signals == "aqr" else {}),
         },
         start=start_date.strftime("%Y-%m-%d"),
         end=end_date.strftime("%Y-%m-%d"),
@@ -650,7 +654,11 @@ def _load_market_data_cached(
     if isinstance(macro.attrs.get("release_dates"), pd.DataFrame):
         macro.attrs["release_dates"]["cpi_monthly_log"] = macro.attrs["release_dates"]["inflation"]
     macro.attrs["rate_col"] = "interest_rate" if "interest_rate" in macro.columns else None
-    macro = macro.dropna(subset=[column for column in macro if column != "cpi_monthly_log"], how="any")
+    optional_columns = {"cpi_monthly_log"}
+    if regime_signals == "aqr":
+        signal_columns = _add_aqr_regime_signals(macro, macro_levels)
+        optional_columns.update(signal_columns)
+    macro = macro.dropna(subset=[column for column in macro if column not in optional_columns], how="any")
     if macro.attrs.get("point_in_time"):
         macro = align_macro_to_availability(macro)
     if macro.empty:
@@ -716,6 +724,7 @@ def load_market_data(
     threshold_window: int | None = None,
     macro_lag_periods: int = 1,
     macro_vintage: str = "latest",
+    regime_signals: str = "level",
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str], dict[str, dict[str, object]]]:
     """Load Yahoo prices/FRED macro data, optionally backfilling with proxies.
 
@@ -723,6 +732,11 @@ def load_market_data(
     the actual historical macro regime at each date plus a factor model; the
     ``"full_sample"`` method uses the asset's observed moments only. The last
     return value is a per-asset synthetic feasibility report.
+
+    ``regime_signals="aqr"`` also fetches the CFNAI and SPF median forecasts
+    and adds AQR-style ``growth_aqr`` and ``inflation_aqr`` composite columns
+    (see :mod:`mc_quadrants.macro_definitions`). The ``growth`` and
+    ``inflation`` YoY columns are left unchanged.
     """
 
     raw_tickers = (tickers,) if isinstance(tickers, str) else tickers
@@ -765,8 +779,53 @@ def load_market_data(
         threshold_window,
         int(macro_lag_periods),
         str(macro_vintage).lower(),
+        str(regime_signals).strip().lower(),
     )
     return macro.copy(), returns.copy(), list(available), synthetic_report
+
+
+REGIME_SIGNAL_OPTIONS = frozenset({"level", "aqr"})
+
+
+def _add_aqr_regime_signals(macro: pd.DataFrame, macro_levels: pd.DataFrame) -> list[str]:
+    """Add AQR-style composite columns to ``macro`` in place; return their names."""
+
+    from mc_quadrants.macro_definitions import (
+        AQR_COMPONENT_COLUMNS,
+        SPF_FILES,
+        aqr_style_signals,
+        fetch_spf_median_forecasts,
+        spf_four_quarter_forecast,
+    )
+
+    forecasts = {}
+    for variable, (_, prefix) in SPF_FILES.items():
+        source = os.environ.get(f"SPF_{variable.upper()}_SOURCE") or None
+        forecasts[variable] = spf_four_quarter_forecast(fetch_spf_median_forecasts(variable, source), prefix)
+    signals = aqr_style_signals(
+        macro_levels["growth"],
+        macro_levels["inflation"],
+        macro_levels["cfnai"],
+        forecasts["indprod"],
+        forecasts["cpi"],
+    )
+    columns = ["growth_aqr", "inflation_aqr", *AQR_COMPONENT_COLUMNS]
+    for column in columns:
+        macro[column] = signals[column].reindex(macro.index)
+    release_dates = macro.attrs.get("release_dates")
+    if isinstance(release_dates, pd.DataFrame):
+        level_releases = macro_levels.attrs.get("release_dates")
+        cfnai_release = (
+            level_releases["cfnai"].reindex(macro.index)
+            if isinstance(level_releases, pd.DataFrame) and "cfnai" in level_releases
+            else release_dates["growth"]
+        )
+        growth_release = pd.concat([release_dates["growth"], cfnai_release], axis=1).max(axis=1)
+        for column in ("growth_aqr", "cfnai_z", "ip_surprise_z"):
+            release_dates[column] = growth_release
+        for column in ("inflation_aqr", "cpi_detrended_z", "cpi_surprise_z"):
+            release_dates[column] = release_dates["inflation"]
+    return columns
 
 
 def yoy_change(data: pd.DataFrame, periods: int = 12, scale: float = 100.0) -> pd.DataFrame:
