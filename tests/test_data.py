@@ -172,3 +172,18 @@ def test_yoy_macro_preserves_and_aligns_initial_release_dates():
     assert available.attrs["point_in_time"] is True
     assert available.attrs["availability_aligned"] is True
     assert available.index[0] == pd.Timestamp("2020-02-29")
+
+
+def test_backfill_prices_is_continuous_at_the_stitch_and_fills_only_before_inception():
+    dates = pd.date_range("2000-01-31", periods=60, freq="ME")
+    proxy = pd.Series(100.0 * np.exp(0.003 * np.arange(60)), index=dates)
+    primary = pd.Series(50.0 * np.exp(0.006 * np.arange(30)), index=dates[30:])
+    primary.iloc[10] = np.nan  # a gap after inception stays a gap
+
+    extended = backfill_prices(primary.to_frame("IEF"), {"IEF": proxy})["IEF"]
+    returns = np.log(extended).diff()
+
+    # The stitch month carries the proxy's own return, not the accumulated drift gap.
+    assert returns.loc[dates[30]] == pytest.approx(0.003)
+    assert np.isnan(extended.loc[dates[40]])
+    assert extended.loc[dates[30]:].dropna().equals(primary.dropna())

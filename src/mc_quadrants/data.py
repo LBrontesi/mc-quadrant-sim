@@ -16,6 +16,13 @@ from mc_quadrants.backfill import (
     DEFAULT_ANCHOR_UNIVERSE,
     simulate_regime_conditioned_pre_inception_returns,
 )
+from mc_quadrants.long_history import (
+    LONG_HISTORY_PROXIES,
+    fetch_french_factors,
+    proxy_log_returns,
+    required_fred_series,
+    splice_long_history,
+)
 from mc_quadrants.mnts import fit_mnts_parameters, sample_mnts_subordinators
 from mc_quadrants.types import RegimeMoments
 
@@ -65,8 +72,11 @@ def backfill_prices(
     """Fill missing asset history with level-scaled proxy series.
 
     Primary observations always win. Each proxy must overlap its asset at
-    least once so its level can be scaled to the primary series; the proxy is
-    then used only where the primary value is missing.
+    least once. Its level is scaled at the *first* overlapping observation, so
+    the stitched series is continuous where the primary history begins, and
+    the proxy fills only dates before the primary's first observation.
+    (Scaling at the last overlap would push the proxy's accumulated tracking
+    difference into a single artificial return at the stitch.)
     """
 
     if prices.index.has_duplicates:
@@ -100,7 +110,6 @@ def backfill_prices(
 
         if asset not in extended.columns:
             extended[asset] = np.nan
-        extended = extended.reindex(extended.index.union(proxy_series.index)).sort_index()
         overlap = pd.concat(
             [extended[asset].rename("primary"), proxy_series.rename("proxy")],
             axis=1,
@@ -109,10 +118,13 @@ def backfill_prices(
         if overlap.empty:
             raise ValueError(f"Historical proxy for {asset} must overlap the primary price history.")
 
-        primary_anchor, proxy_anchor = overlap.iloc[-1].to_numpy(dtype=float)
+        primary_anchor, proxy_anchor = overlap.iloc[0].to_numpy(dtype=float)
         if primary_anchor <= 0 or proxy_anchor <= 0:
             raise ValueError(f"Historical proxy for {asset} has a non-positive overlap value.")
-        scaled_proxy = proxy_series * (primary_anchor / proxy_anchor)
+        first_primary = extended[asset].first_valid_index()
+        scaled_proxy = (proxy_series * (primary_anchor / proxy_anchor)).dropna()
+        scaled_proxy = scaled_proxy.loc[scaled_proxy.index < first_primary]
+        extended = extended.reindex(extended.index.union(scaled_proxy.index)).sort_index()
         extended[asset] = extended[asset].combine_first(scaled_proxy)
 
     return extended.sort_index()
@@ -548,6 +560,7 @@ def _load_market_data_cached(
     threshold_window: int | None = None,
     macro_lag_periods: int = 1,
     macro_vintage: str = "latest",
+    long_history: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame, tuple[str, ...], dict[str, dict[str, object]]]:  # Cache the complete market-data loading and backfill workflow.
     start_date = pd.Timestamp(start)
     end_date = pd.Timestamp(end)
@@ -599,6 +612,29 @@ def _load_market_data_cached(
 
     returns = prices_to_returns(prices.loc[:, list(available)], method="log")
     returns = returns.resample("ME").sum(min_count=1).dropna(how="all")
+    long_history_report: dict[str, dict[str, object]] = {}
+    if long_history:
+        user_proxied = {asset for asset, _ in historical_proxies}
+        supported = [asset for asset in available if asset in LONG_HISTORY_PROXIES and asset not in user_proxied]
+        if supported:
+            codes = required_fred_series(supported)
+            yields = (
+                fetch_fred_macro(
+                    {code: code for code in codes},
+                    start=(start_date - pd.DateOffset(months=2)).strftime("%Y-%m-%d"),
+                    end=end_date.strftime("%Y-%m-%d"),
+                ).resample("ME").last()
+                if codes
+                else None
+            )
+            needs_equity = any(LONG_HISTORY_PROXIES[asset] == "us_equity_total_return" for asset in supported)
+            factors = fetch_french_factors() if needs_equity else None
+            returns, long_history_report = splice_long_history(
+                returns,
+                {asset: prices[asset].first_valid_index() for asset in supported},
+                proxy_log_returns(supported, yields, factors),
+                start_date,
+            )
     is_current_date = end_date.normalize() >= pd.Timestamp.today().normalize()
     if not end_date.is_month_end or is_current_date:
         last_complete_month = end_date - pd.offsets.MonthEnd(1)
@@ -699,6 +735,7 @@ def _load_market_data_cached(
         if column in macro_levels:
             macro[column] = pd.to_numeric(macro_levels[column], errors="coerce").reindex(macro.index)
     macro["tips_inflation_log"] = np.log(macro_levels["inflation"]).diff().shift(3).reindex(macro.index)
+    returns.attrs["long_history"] = long_history_report
     return macro, returns, available, synthetic_report
 
 
@@ -716,6 +753,7 @@ def load_market_data(
     threshold_window: int | None = None,
     macro_lag_periods: int = 1,
     macro_vintage: str = "latest",
+    long_history: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str], dict[str, dict[str, object]]]:
     """Load Yahoo prices/FRED macro data, optionally backfilling with proxies.
 
@@ -723,6 +761,11 @@ def load_market_data(
     the actual historical macro regime at each date plus a factor model; the
     ``"full_sample"`` method uses the asset's observed moments only. The last
     return value is a per-asset synthetic feasibility report.
+
+    ``long_history=True`` fills SPY, IEF and SHY months before their first
+    complete month with observed long-history proxies (see
+    ``mc_quadrants.long_history``); set ``start`` early (e.g. 1962) to use them.
+    The per-asset proxy report is stored in ``returns.attrs["long_history"]``.
     """
 
     raw_tickers = (tickers,) if isinstance(tickers, str) else tickers
@@ -765,6 +808,7 @@ def load_market_data(
         threshold_window,
         int(macro_lag_periods),
         str(macro_vintage).lower(),
+        bool(long_history),
     )
     return macro.copy(), returns.copy(), list(available), synthetic_report
 

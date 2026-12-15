@@ -197,9 +197,11 @@
               </select>
               <span id="macro-vintage-explainer" class="hint">Fastest setup. Release lags reduce timing bias, but revised observations still contain information unavailable at the time.</span>
             </label>
+            <label class="check-inline"><input type="checkbox" id="long-history"> Extend SPY, IEF and SHY with long-history data (from 1962)</label>
+            <span class="hint">Fills months before each ETF existed with observed history: US stock market total return (Kenneth French data) and Treasury returns rebuilt from FRED yields. Moves the start to 1962 if it is later. Other assets keep their own history.</span>
             <label>Historical proxies (optional)
               <input type="text" id="yahoo-proxies" placeholder="SPY:^GSPC, GLD:GC=F">
-              <span class="hint">ASSET:PROXY pairs, levels are scaled during the overlap.</span>
+              <span class="hint">ASSET:PROXY pairs, scaled to join the asset where its history begins.</span>
             </label>
             <fieldset>
               <legend>Synthetic backfill assets</legend>

@@ -390,6 +390,7 @@ def load_data_source(
         threshold_window = int(payload.get("threshold_window", 0) or 0) or None
         macro_lag = int(payload.get("macro_lag", 1))
         macro_vintage = str(payload.get("macro_vintage", "latest"))
+        long_history = bool(payload.get("long_history", False))
         start = str(payload.get("start", "1990-01-01"))
         end = str(payload.get("end", date.today().isoformat()))
         macro, returns, available, synthetic_report = load_market_data(
@@ -406,6 +407,7 @@ def load_data_source(
             threshold_window=threshold_window,
             macro_lag_periods=macro_lag,
             macro_vintage=macro_vintage,
+            long_history=long_history,
         )
         returns.attrs["synthetic_report"] = synthetic_report
         available_list = list(available)
@@ -417,6 +419,14 @@ def load_data_source(
         msg = f"Loaded {len(available_list)} tickers from Yahoo Finance with {timing_label}."
         if historical_proxies:
             msg += f" Backfilled proxies: {', '.join(historical_proxies.values())}."
+        long_history_report = returns.attrs.get("long_history") or {}
+        if long_history_report:
+            msg += " Long history: " + "; ".join(
+                f"{asset} {info['proxy_start']} to {info['proxy_end']} from {info['description']}"
+                for asset, info in long_history_report.items()
+            ) + "."
+        elif long_history:
+            msg += " Long history: no SPY, IEF or SHY months before the selected start needed filling."
         if synthetic_assets:
             msg += f" Simulated sources: {', '.join(f'{asset}SIM' for asset in synthetic_assets)}."
         if synthetic_report:
