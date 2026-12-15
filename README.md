@@ -42,10 +42,34 @@ and simple returns; simple returns compound within a month before conversion to
 the log-return representation used by calibration.
 
 Yahoo Finance inputs can optionally use historical proxy tickers to extend an
-asset before its inception. A proxy is level-scaled at the last overlapping
-observation and only fills missing primary prices; it never overwrites primary
+asset before its inception. A proxy is level-scaled at the first overlapping
+observation, so the stitched series is continuous where the primary history
+begins, and it only fills dates before that; it never overwrites primary
 history. Proxy returns are therefore an explicit approximation, not a claim
 that the ETF existed earlier.
+
+#### Long-history proxies (SPY, IEF, SHY)
+
+Selecting **Extend SPY, IEF and SHY with long-history data** (API:
+`long_history: true`, Python: `load_market_data(..., long_history=True)`)
+fills the months before each ETF existed with observed history rather than
+simulated returns:
+
+| ETF | Proxy | From | Fit vs ETF (monthly, overlap to 2025) |
+| --- | --- | --- | --- |
+| `SPY` | US stock market total return, `Mkt-RF + RF` from the [Kenneth French data library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html) | 1926 | corr 0.988, mean 10.3% vs 10.1% |
+| `IEF` | Average of 7- and 10-year Treasury par-bond returns rebuilt from FRED month-end `DGS7`/`DGS10` (10-year only before 1969) | 1962 | corr 0.993, tracking error 0.8%, about 0.7%/yr below the ETF |
+| `SHY` | Average of 1- and 3-year Treasury par-bond returns rebuilt from FRED `DGS1`/`DGS3` | 1962 | corr 0.981, tracking error 0.3% |
+
+A rebuilt par bond is bought at last month's yield, repriced at this month's
+yield with one month less to maturity, and earns one month of coupon; it
+ignores roll-down, which is why it runs slightly below the ETFs. Proxy returns
+replace only the months before an ETF's first complete month (its partial
+inception month included), so observed ETF returns always take precedence.
+Set the history start to 1962 (the dashboard does this when the option is
+selected). The load message lists the months filled for each asset. Other
+assets keep their own history, so a portfolio that also holds a younger ETF
+is still limited to that ETF's window.
 
 The Yahoo dashboards also support source-labeled synthetic backfills inspired
 by the `IEFSIM`/`DBMFSIM` convention used by portfolio backtesters. Entering

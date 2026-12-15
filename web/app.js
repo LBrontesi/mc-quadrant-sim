@@ -1026,6 +1026,13 @@ function setupMarketDataExperience() { // Initialize setup market data experienc
   $("yahoo-tickers").addEventListener("input", renderTickerComposer);
   [$("yahoo-start"), $("yahoo-end")].forEach((input) => input.addEventListener("input", syncHistoryRange));
   $("macro-vintage").addEventListener("change", syncMacroVintageExplainer);
+  $("long-history").addEventListener("change", () => {
+    const earliest = "1962-01-01";
+    if ($("long-history").checked && (!$("yahoo-start").value || $("yahoo-start").value > earliest)) {
+      $("yahoo-start").value = earliest;
+      $("yahoo-start").dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
   document.querySelectorAll(".universe-preset").forEach((button) => button.addEventListener("click", () => {
     setMarketTickers(String(button.dataset.tickers || "").split(","));
   }));
@@ -1109,6 +1116,7 @@ function gatherLoadPayload() { // Collect load payload.
     payload.end = $("yahoo-end").value;
     payload.macro_vintage = $("macro-vintage").value;
     payload.proxies = $("yahoo-proxies").value;
+    payload.long_history = $("long-history").checked;
     payload.synthetic = Array.from(document.querySelectorAll('#synthetic-options input[type="checkbox"]:checked')).map((el) => el.value);
     payload.synthetic_seed = Number($("synthetic-seed").value);
     payload.synthetic_method = $("synthetic-method").value;
@@ -2903,6 +2911,7 @@ const CONTROL_IDS = [
 
 const CHECKBOX_CONTROLS = Object.entries({
   csvMonthly: "csv-monthly",
+  longHistory: "long-history",
   useCorr: "use-corr-override",
   garch: "garch",
   walkForward: "walk-forward",
